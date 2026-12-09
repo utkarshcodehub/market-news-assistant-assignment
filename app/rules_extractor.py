@@ -1,7 +1,7 @@
 """Rules-mode extraction: no network, no key, deterministic. Fully explainable line by line.
 
 Input: one article (headline + body) and the company index.
-Output: findings, one per company the article is about:
+Output: findings for each company's events, with a company-level sentiment and quote:
     {ticker, event_type|None, value|None, cue, sentiment, quote}
 where cue is one of report | rumour | denial | correction.
 
@@ -185,7 +185,6 @@ def extract(headline: str, body: str, index: CompanyIndex) -> Extraction:
                 strong |= set(m.tickers)
     article_text = " ".join(s.text for s in all_sents)
     body_business = any(lexicon.BUSINESS_CONTEXT.search(s.text) for s in body_sents)
-    lowered_article = " ".join(s.text for s in all_sents)
 
     resolved: List[Set[str]] = []
     last_strong: Optional[str] = None
@@ -204,7 +203,7 @@ def extract(headline: str, body: str, index: CompanyIndex) -> Extraction:
             cands = set(m.tickers)
             in_article = cands & strong
             # a lower-case use of the alias elsewhere ("nimbus clouds") means it is also an ordinary word here
-            common_noun = re.search(r"(?<![\w])%s(?![\w])" % re.escape(m.text.lower()), lowered_article) is not None
+            common_noun = re.search(r"(?<![\w])%s(?![\w])" % re.escape(m.text.lower()), article_text) is not None
             guard_ok = bool(in_article) or sent_business or (m.exact_case and body_business and not common_noun)
             if not guard_ok:
                 continue
@@ -245,32 +244,46 @@ def extract(headline: str, body: str, index: CompanyIndex) -> Extraction:
         own_texts = [s.text for s in own]
         headline_only = head_set == {ticker}
         type_texts = own_texts if own_texts else ([head_text] if ticker in head_set else [])
-        cue_texts = own_texts + ([head_text] if headline_only else [])
-
-        event_type, event_sentence = None, None
-        for name, pattern in lexicon.EVENT_PATTERNS:
-            hit = next((t for t in type_texts if pattern.search(t)), None)
-            if hit is not None:
-                event_type, event_sentence = name, hit
-                break
-        if event_type is None and headline_only and own_texts:      # last resort: the headline names the event
+        event_sentences = {}
+        for sentence in type_texts:
+            for name, pattern in lexicon.EVENT_PATTERNS:
+                if pattern.search(sentence):
+                    event_sentences.setdefault(name, sentence)
+                    break
+        if not event_sentences and headline_only and own_texts:
             for name, pattern in lexicon.EVENT_PATTERNS:
                 if pattern.search(head_text):
-                    event_type, event_sentence = name, head_text
+                    event_sentences[name] = head_text
                     break
+        if not event_sentences:
+            event_sentences[None] = None
 
-        joined = " ".join(cue_texts)
-        cue = ("denial" if lexicon.DENIAL.search(joined) else "correction" if lexicon.CORRECTION.search(joined)
-               else "rumour" if lexicon.RUMOUR.search(joined) else "report")
+        events = []
+        tones = set()
+        article_texts = own_texts + ([head_text] if headline_only else [])
+        for event_type, event_sentence in event_sentences.items():
+            if len(event_sentences) == 1:
+                cue_text = " ".join(article_texts)
+                event_texts = ([event_sentence] if event_sentence else []) + [
+                    text for text in own_texts if text != event_sentence]
+            else:
+                cue_text = event_sentence
+                event_texts = [event_sentence]
+            cue = ("denial" if lexicon.DENIAL.search(cue_text) else "correction" if lexicon.CORRECTION.search(cue_text)
+                   else "rumour" if lexicon.RUMOUR.search(cue_text) else "report")
+            value = pick_value(event_type, event_texts, parsed.tables,
+                               sole_company=len(article_set) == 1 and len(event_sentences) == 1)
+            tone_texts = (own_texts or type_texts) if len(event_sentences) == 1 else event_texts
+            tones.add(sentiment_of(tone_texts, event_type, cue)[0])
+            events.append({"event_type": event_type, "value": value, "cue": cue, "event_quote": event_sentence})
 
-        ordered = ([event_sentence] if event_sentence else []) + [t for t in own_texts if t != event_sentence]
-        value = pick_value(event_type, ordered, parsed.tables, sole_company=len(article_set) == 1)
-        sentiment, _ = sentiment_of(own_texts or type_texts, event_type, cue)
-        quote = pick_quote(own, parsed, event_sentence, sentiment, article_set, body_sents)
+        sentiment = ("mixed" if "mixed" in tones or {"negative", "positive"} <= tones
+                     else "positive" if "positive" in tones else "negative" if "negative" in tones else "neutral")
+        quote = pick_quote(own, parsed, next(iter(event_sentences.values())), sentiment, article_set, body_sents)
         if quote is None:
             continue
-        findings.append({"ticker": ticker, "event_type": event_type, "value": value, "cue": cue,
-                         "sentiment": sentiment, "quote": quote})
+        for event in events:
+            findings.append({"ticker": ticker, "sentiment": sentiment, "quote": quote, **event})
     return Extraction(findings, flags)
 
 

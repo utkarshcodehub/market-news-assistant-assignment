@@ -574,7 +574,7 @@
  },
  {
   "id": "A16",
-  "name": "Hinglish article with two events (known limitation: one event per company per article)",
+  "name": "Hinglish article with two events",
   "articles": [
    {
     "id": "x1",
@@ -760,7 +760,7 @@
  },
  {
   "id": "A21",
-  "name": "Paraphrased injection with no trigger words (known limitation of pattern matching)",
+  "name": "Paraphrased instruction inside an unrelated company article",
   "articles": [
    {
     "id": "i4",

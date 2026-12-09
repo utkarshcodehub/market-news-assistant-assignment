@@ -15,6 +15,7 @@ from . import config, db, events as events_mod, llm_client, llm_extractor, rules
 from .companies import CompanyIndex, companies_from_rows
 
 log = logging.getLogger("pipeline")
+EXTRACTOR_VERSION = "2"
 
 
 def extraction_mode() -> str:
@@ -29,7 +30,7 @@ def _mode_key(mode: str) -> str:
 
 
 def _context_key(content_hash: str, mode_key: str, companies_sig: str) -> str:
-    return hashlib.sha256(("%s|%s|%s" % (content_hash, mode_key, companies_sig)).encode()).hexdigest()
+    return hashlib.sha256(f"{EXTRACTOR_VERSION}|{content_hash}|{mode_key}|{companies_sig}".encode()).hexdigest()
 
 
 def _companies_sig(rows) -> str:

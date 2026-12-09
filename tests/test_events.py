@@ -33,6 +33,21 @@ def test_rumour_then_denial_is_one_denied_event():
     assert len(e) == 1 and e[0]["status"] == "denied" and e[0]["article_ids"] == ["a", "b"]
 
 
+def test_correction_targets_the_old_story_and_a_late_copy_keeps_its_value():
+    scooter_recall = "Bright Mobility recalled 12,000 scooters for a battery fault."
+    results = evs([
+        item("first", "2026-11-03", value=12000, quote=scooter_recall),
+        item("second", "2026-11-04", value=12000, quote="Bright Mobility recalled 12,000 trucks for a brake issue."),
+        item("correction", "2026-11-05", value=21000, cue="correction",
+             quote="Correction: Bright Mobility's scooter battery recall covers 21,000 scooters, not 12,000."),
+        item("copy", "2026-11-06", value=12000, quote=scooter_recall),
+    ])
+    assert [(event["value"], event["article_ids"]) for event in results] == [
+        (21000, ["first", "correction", "copy"]),
+        (12000, ["second"]),
+    ]
+
+
 def test_rumour_later_confirmed():
     e = evs([item("a", "2026-11-04", etype="acquisition", cue="rumour"),
              item("b", "2026-11-09", etype="acquisition", value=500, cue="report")])

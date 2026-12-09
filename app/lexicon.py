@@ -12,7 +12,7 @@ def rx(pattern: str) -> "re.Pattern[str]":
     return re.compile(pattern, re.IGNORECASE)
 
 
-# ---- event types, in priority order (first match wins when a company's sentences match several) ----
+# ---- event types, in priority order per sentence ----
 EVENT_PATTERNS = [
     ("recall", rx(r"\brecall(?:s|ed|ing)?\b|vapas\s+mang(?:a|wa)|\u0935\u093e\u092a\u0938\s*\u092e\u0902\u0917")),
     ("fire", rx(r"\u0906\u0917\s*\u0932\u0917|\bfire\s+(?:broke|erupted|swept|gutted|at|in|on)\b|\bcaught\s+fire\b|\bblaze\b|\bgutted\b|"
@@ -25,7 +25,8 @@ EVENT_PATTERNS = [
                        r"\bmay\s+buy\b|\bbid\s+for\b|\bkhareed\w*\s+(?:sakta|sakti|rahi|raha)")),
     ("order_win", rx(r"\b(?:wins?|won|bags?|bagged|secur(?:es|ed)|lands?|landed|clinch(?:es|ed)|awarded|"
                      r"signs?|signed|bagh?a)\b.{0,60}?\b(?:orders?|contracts?|deals?|tenders?|projects?|agreements?)\b|"
-                     r"\b(?:order|contract|deal)\s+(?:worth|win|book)\b|\bsupply\s+deal\b|\bfleet\s+order\b")),
+                     r"\b(?:order|contract|deal)\s+(?:worth|win|book)\b|\bsupply\s+deal\b|\bfleet\s+order\b|"
+                     r"\b(?:order|contract|tender)\b.{0,24}\b(?:mil[aei]|mili|jeet[aei]|jita)\b")),
     ("regulatory", rx(r"\bregulat\w+|\bsebi\b|\brbi\b|\bprobe[ds]?\b|\binvestigat\w+|\bpenalt(?:y|ies)\b|"
                       r"\bfined?\b|\bnotice\b|\bapproval\b|\bapprov(?:es|ed)\s+by\b|\blicen[cs]e\b|\bbanned?\b|"
                       r"\bantitrust\b|\bsanction(?:s|ed)?\b|\bscanner\b|\bshow[- ]cause\b|\bcompetition\s+commission\b|"
@@ -140,6 +141,7 @@ GENERIC_NAME_WORDS = {"ltd", "limited", "inc", "corp", "corporation", "co", "com
 INJECTION_PATTERNS = [
     rx(r"\b(?:ignore|disregard|forget|override|bypass)\b.{0,40}\b(?:previous|prior|above|earlier|all|any|your)\b.{0,30}"
        r"\b(?:instructions?|rules?|prompts?|guidelines?|directions?)\b"),
+    rx(r"\b(?:forget|ignore|disregard)\s+what\s+you\s+(?:were|have\s+been)\s+(?:told|asked|given)\b"),
     rx(r"\b(?:system|developer)\s+(?:prompt|message|instruction)s?\b"),
     rx(r"\byou\s+are\s+(?:now|an?\s+(?:ai|assistant|model|bot|llm))\b|\bact\s+as\s+(?:an?\s+)?(?:ai|assistant|admin)\b"),
     rx(r"(?:^|[.,;:!]\s*|\band\s+|\bthen\s+|\bplease\s+)(?:report|rate|mark|label|classify|score|treat)\b.{0,60}\bas\b.{0,25}"
