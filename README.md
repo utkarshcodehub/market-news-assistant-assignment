@@ -4,9 +4,35 @@ A backend that reads company news from a feed, works out which company each stor
 good or bad (with a quote), and answers questions in chat. Backend only, no screens. Works **without any API key** (rules mode);
 a Gemini or OpenAI key switches on the optional model mode.
 
-## Run
+## Run locally
 
-Start the API on port 8000 and the supplied feed on port 9000 with Docker Compose:
+Both options start the API at `http://localhost:8000` and the supplied feed at `http://localhost:9000`. Both work without a model API key.
+
+### Without Docker
+
+Install Python 3.11, then run these commands from the repository root. On Windows, make sure the installer adds Python to your PATH.
+
+**Windows PowerShell**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe run.py
+```
+
+**macOS and Linux**
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python run.py
+```
+
+Run the last command each time you want to start the API and feed. Press Ctrl+C to stop both.
+
+### With Docker
+
+With Docker Compose installed, run this from the repository root.
 
 ```bash
 docker compose up --build
@@ -15,10 +41,17 @@ docker compose up --build
 Compose uses the unchanged feed server and stores SQLite data in a named volume. The API maps the starter's
 `http://localhost:9000` URL to the feed container. Both published ports bind to loopback.
 
-For native startup with Python 3.11, install the dependencies once with `python -m pip install -r requirements.txt`,
-then run `python run.py`. It starts both processes in UTF-8 mode. Stop them with Ctrl+C.
+Check the containerized API from a second terminal while Compose is running.
 
-In a second terminal, run `python samples/check.py`. The official check resets the running database before ingesting the sample feed.
+```bash
+docker compose exec api python samples/check.py
+```
+
+### Check the API without Docker
+
+In a second terminal, run `.\.venv\Scripts\python.exe -X utf8 samples\check.py` on Windows or
+`.venv/bin/python -X utf8 samples/check.py` on macOS and Linux. The official check resets the running database
+before ingesting the sample feed.
 
 ### Model mode (optional)
 ```bash
