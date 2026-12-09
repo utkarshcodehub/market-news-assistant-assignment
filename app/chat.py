@@ -66,10 +66,8 @@ TIMELINE = re.compile(r"\b(what\s+happened|what\s+is\s+happening|what'?s\s+happe
 
 # A reply counts as "yes" only if EVERY word is a confirmation word and at least one is a real "yes".
 # This is deliberately strict: a deletion must never fire on a sentence that merely starts with "do" or "go".
-YES_STRONG = {"yes", "y", "yeah", "yep", "yup", "ya", "yea", "sure", "ok", "okay", "haan", "han", "haa", "ha", "hanji",
-              "confirm", "confirmed", "proceed", "kar", "karo", "kardo", "theek", "thik"}
-YES_FILLER = {"please", "pls", "plz", "now", "bro", "sir", "ji", "hai", "it", "them", "delete", "do", "go", "ahead", "kar", "karo"}
-YES_PHRASES = ("do it", "go ahead", "delete it", "delete them", "kar do", "kardo")
+YES_STRONG = {"yes", "yeah", "yep", "yup", "yea", "haan", "han", "haa", "ha", "hanji"}
+YES_FILLER = {"please", "pls", "plz", "now", "bro", "sir", "ji", "hai", "it", "them", "delete", "do", "kar", "karo", "kardo"}
 NO_WORDS = {"no", "n", "nope", "nah", "nahi", "nahin", "na", "mat", "cancel", "stop", "abort", "dont", "don't", "never",
             "nevermind", "ruko", "rehne", "rehnedo"}
 
@@ -174,7 +172,7 @@ class Chat:
     def _route(self, message: str, state: dict) -> dict:
         text = _norm(message)
         if not text:
-            return self._reply("clarify", [], "Ask me about a company, for example: what happened to Kovrin?")
+            return self._reply("clarify", [], "Which company would you like to know about?")
 
         # 2. safety first
         if any(p.search(text) for p in UNSAFE):
@@ -225,11 +223,9 @@ class Chat:
         if wants_delete and NEGATION.search(fixed):
             return self._reply("clarify", tickers, "Okay, I won't delete anything.")
         if wants_delete:
-            if res.ambiguous and not tickers:
-                return self._ask_which("delete", res.ambiguous[0], state, tickers)
-            if len(tickers) > 1:
-                return self._reply("clarify", tickers, "I delete one company at a time. Which one first: %s?" %
-                                   " or ".join(self._label(t) for t in tickers))
+            candidates = list(dict.fromkeys(tickers + [t for group in res.ambiguous for t in group]))
+            if len(candidates) > 1:
+                return self._ask_which("delete", candidates, state, [])
             if not tickers:
                 unknown = self._unknown_names(message, fixed)
                 if unknown:
@@ -252,7 +248,7 @@ class Chat:
                 tickers = (last[:1] + tickers) if tickers else last
                 tickers = list(dict.fromkeys(tickers))
             if len(tickers) < 2:
-                return self._reply("clarify", tickers, "Which companies should I compare? Name two, for example: compare Kovrin and Nimbus.")
+                return self._reply("clarify", tickers, "Which two companies should I compare?")
         elif wants_sentiment:
             intent = "sentiment"
         elif wants_timeline:
@@ -271,7 +267,7 @@ class Chat:
         if not tickers:
             tickers = last
             if not tickers:
-                return self._reply("clarify", [], "Which company do you mean? I can answer for Kovrin, Nimbus and the others in the feed.")
+                return self._reply("clarify", [], "Which company in the feed do you mean?")
         return self._answer(intent, tickers, state)
 
     # ---- answers ----------------------------------------------------------------------------------
@@ -363,8 +359,7 @@ class Chat:
             return None
         if any(t in NO_WORDS for t in tokens) or "don't" in text or "do not" in text:
             return "no"
-        if all(t in YES_STRONG or t in YES_FILLER for t in tokens) and \
-                (any(t in YES_STRONG for t in tokens) or any(p in " ".join(tokens) for p in YES_PHRASES)):
+        if all(t in YES_STRONG or t in YES_FILLER for t in tokens) and any(t in YES_STRONG for t in tokens):
             return "yes"
         return None
 

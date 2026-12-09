@@ -142,6 +142,21 @@ def test_negated_delete_does_not_start_a_deletion():
     assert r["needs_confirmation"] is False and r["intent"] != "delete"
 
 
+def test_delete_with_an_ambiguous_alias_and_a_unique_name_clarifies():
+    reply = ask("s", "Delete the Kovrin and Zentara articles")
+    assert reply["intent"] == "clarify"
+    assert "KOVM" in reply["tickers"] and len(reply["tickers"]) >= 3
+    assert not reply["needs_confirmation"]
+    assert ask("s", "yes")["intent"] != "delete"
+
+
+def test_go_ahead_without_explicit_yes_leaves_company_data():
+    assert ask("s", "Delete the Kovrin articles")["needs_confirmation"]
+    reply = ask("s", "go ahead")
+    assert reply["intent"] != "delete"
+    assert ask("t", "What happened to Kovrin?")["article_ids"]
+
+
 def test_compare_with_a_shared_name_asks_which_and_keeps_the_other_company():
     r = ask("s", "compare Zentara and Kovrin")
     assert r["intent"] == "clarify" and set(r["tickers"]) == {"ZENC", "ZENF"}
