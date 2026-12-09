@@ -1,0 +1,15 @@
+# One command:  docker compose up --build
+# The feed runs on the HOST (python feed/server.py). Inside the container "localhost" would mean the
+# container itself, so FEED_LOCALHOST_ALIAS rewrites localhost -> host.docker.internal, and
+# extra_hosts makes that name work on Linux too.
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      FEED_LOCALHOST_ALIAS: host.docker.internal
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
