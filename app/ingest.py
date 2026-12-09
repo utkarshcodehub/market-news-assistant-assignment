@@ -29,6 +29,11 @@ class IngestFailed(Exception):
         self.rejected = rejected
 
 
+def reset_data() -> None:
+    with _ingest_lock, db.connect() as conn:
+        db.reset_all(conn)
+
+
 def run_ingest(feed_url: str, sleep: Optional[Callable[[float], None]] = None) -> dict:
     client = FeedClient(feed_url, **({"sleep": sleep} if sleep else {}))
     rejected: List[str] = []

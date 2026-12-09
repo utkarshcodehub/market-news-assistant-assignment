@@ -9,13 +9,13 @@ import logging
 import os
 from typing import Any, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import chat as chat_mod, db, llm_client, pipeline
+from . import chat as chat_mod, db, llm_client, pipeline, real_news
 from .feed_client import normalise_feed_url
-from .ingest import IngestFailed, run_ingest
+from .ingest import IngestFailed, reset_data, run_ingest
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"),
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -35,8 +35,7 @@ class ChatRequest(BaseModel):
 
 @app.post("/reset")
 def reset():
-    with db.connect() as conn:
-        db.reset_all(conn)
+    reset_data()
     return {"status": "ok"}
 
 
@@ -90,3 +89,18 @@ def health():
     """Not part of the contract: shows which extraction mode is active and model usage counters."""
     return {"status": "ok", "extraction_mode": pipeline.extraction_mode(),
             "model": llm_client.model_name() if llm_client.available() else None, "llm_stats": dict(llm_client.STATS)}
+
+
+@app.get("/bonus/news")
+def bonus_news(query: str = Query(min_length=2, max_length=120), limit: int = Query(default=5, ge=1, le=20)):
+    """Read news for a real company independently of the supplied feed."""
+    query = " ".join(query.split())
+    if len(query) < 2 or not any(character.isalnum() for character in query) or '"' in query:
+        raise HTTPException(status_code=422, detail="Provide a company or search phrase without double quotes.")
+    try:
+        articles = real_news.search(query, limit)
+    except real_news.NewsUnavailable as exc:
+        if exc.retry_after is not None:
+            raise HTTPException(status_code=429, detail=str(exc), headers={"Retry-After": exc.retry_after}) from exc
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"provider": "gdelt", "query": query, "articles": articles}
