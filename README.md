@@ -82,14 +82,30 @@ leave the assignment feed data untouched. The endpoint returns 429 with `Retry-A
 
 ## Architecture
 
+```mermaid
+flowchart TD
+    subgraph ingest["Ingest news · POST /ingest"]
+        feed["Supplied feed · port 9000"] --> fetch["Fetch companies and article pages<br/>Retry temporary failures"]
+        fetch --> validate["Validate articles<br/>Collect rejected IDs"]
+        validate --> articles[("SQLite · companies and articles<br/>Keep the highest article version")]
+        articles --> extract["Extract company, event, sentiment, and quote<br/>Rules mode or optional model with rules fallback"]
+        extract --> facts[("SQLite · cached article facts")]
+        facts --> rebuild["Rebuild timelines and sentiment<br/>Merge reports, apply corrections, exclude withdrawals"]
+        rebuild --> results[("SQLite · events and sentiment")]
+    end
+
+    subgraph serve["Answer requests · FastAPI on port 8000"]
+        endpoints["GET timeline and sentiment"] -->|"Read by ticker"| results
+        chat["POST /chat"] --> route["Resolve intent and company<br/>Clarify ambiguity or confirm deletion"]
+        route <-->|"Remember context and pending actions"| sessions[("SQLite · chat sessions")]
+        route -->|"Read supporting evidence"| results
+    end
 ```
-feed ──► feed_client (retry, backoff, Retry-After, cursor loop guard)
-     ──► validation (reject bad records) ──► SQLite: articles (highest version wins)
-     ──► pipeline ─┬─ extraction per article, cached by content:  rules_extractor  |  llm_extractor (validated, falls back to rules)
-                   └─ events.build_events (pure function): dedupe, corrections, rumour→denial/confirmed, withdrawals
-     ──► tables: events, sentiments        ──► GET timeline / sentiment
-chat ──► safety → pending delete → pending clarification → intent → templated answer from the tables (session state in SQLite)
-```
+
+**Ingest** extracts article facts and reuses them when the article content, company directory, and extraction settings match.
+**Chat** reads the same results as the direct endpoints and formats replies with supporting article IDs. A confirmed
+deletion rebuilds the result tables while preserving evidence shared with other companies. The bonus GDELT
+lookup runs independently of the assignment feed.
 
 | File | Job |
 |---|---|
