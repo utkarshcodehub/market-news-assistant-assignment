@@ -8,8 +8,7 @@ DB_PATH = os.environ.get("DB_PATH", "market_news.db")
 # The feed protocol says to send this header. It is part of the feed contract, not sample data.
 FEED_API_KEY = os.environ.get("FEED_API_KEY", "demo-key")
 
-# Inside Docker, "localhost" is the container, not the machine running the feed. When set (the
-# compose file sets it), a feed_url pointing at localhost/127.0.0.1 is rewritten to this host name.
+# Compose sets this to the feed service name so the starter's localhost URL still works.
 FEED_LOCALHOST_ALIAS = os.environ.get("FEED_LOCALHOST_ALIAS", "").strip()
 
 # Model keys are read only from the environment, never from files. No key = rules mode.

@@ -6,23 +6,19 @@ a Gemini or OpenAI key switches on the optional model mode.
 
 ## Run
 
-Python 3.9+ (tested on 3.12).
+Start the API on port 8000 and the supplied feed on port 9000 with Docker Compose:
 
 ```bash
-pip install -r requirements-dev.txt
-python feed/server.py                  # terminal 1: the provided feed on :9000 (unchanged)
-uvicorn app.main:app --port 8000       # terminal 2: this service
-python samples/check.py                # provided smoke check
+docker compose up --build
 ```
 
-Docker (service only; the feed still runs on your host):
-```bash
-python feed/server.py
-docker compose up --build              # http://localhost:8000
-```
-Inside the container `localhost` means the container, so compose sets `FEED_LOCALHOST_ALIAS=host.docker.internal`; a `feed_url` of
-`http://localhost:9000` is rewritten automatically. Linux alternative: `docker build -t news . && docker run --network host news`.
-(Docker was not available while building; see NOTES.md.)
+Compose uses the unchanged feed server and stores SQLite data in a named volume. The API maps the starter's
+`http://localhost:9000` URL to the feed container. Both published ports bind to loopback.
+
+For native startup with Python 3.11, install the dependencies once with `python -m pip install -r requirements.txt`,
+then run `python run.py`. It starts both processes in UTF-8 mode. Stop them with Ctrl+C.
+
+In a second terminal, run `python samples/check.py`. The official check resets the running database before ingesting the sample feed.
 
 ### Model mode (optional)
 ```bash
@@ -42,6 +38,14 @@ export GEMINI_API_KEY=...     # or OPENAI_API_KEY=...   (never commit keys)
 ## API
 `POST /reset`, `POST /ingest {"feed_url": "http://localhost:9000"}`, `GET /companies/{ticker}/timeline`,
 `GET /companies/{ticker}/sentiment`, `POST /chat {"session_id": "...", "message": "..."}`. Formats: `API_CONTRACT.md`.
+
+## Bonus real news search
+
+`GET /bonus/news?query=Toyota&limit=3` searches the last seven days of coverage through
+[GDELT DOC 2.0](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/). It needs internet access and no key.
+The response gives source links, titles, domains, languages, and the times GDELT saw them. Real news lookups
+leave the assignment feed data untouched. The endpoint returns 429 with `Retry-After` for rate limits and
+502 for an unavailable or unusable upstream response.
 
 ## Architecture
 
@@ -63,6 +67,7 @@ chat ──► safety → pending delete → pending clarification → intent �
 | `app/rules_extractor.py`, `llm_extractor.py`, `llm_client.py` | the two extraction modes |
 | `app/events.py`, `pipeline.py` | findings → timeline; orchestration, caching, deletion |
 | `app/chat.py` | intent routing, session memory, delete confirmation |
+| `app/real_news.py` | optional GDELT lookup and response validation |
 | `evaluation/` | cases, runner, generated `RESULTS.md` |
 
 Untrusted input: article text and chat messages are never executed or obeyed. Instruction-like sentences are removed before extraction,
@@ -70,7 +75,8 @@ model output is validated against the real company list and article text, SQL is
 
 ## Tests and evaluation
 ```bash
-python -m pytest -q                    # ~175 tests, ~1.5 min (the feed is slow on purpose)
-python evaluation/run_eval.py          # 21 article cases + 40 chat cases (54 messages) -> evaluation/RESULTS.md
+python -m pip install -r requirements-dev.txt
+python -m pytest -q                    # includes the real local feed and mocked model providers
+python evaluation/run_eval.py --rules  # writes evaluation/RESULTS.md
 ```
 `RESULTS.md` lists what still fails. `NOTES.md` has the decisions, the model-use policy, scale limits and cost.

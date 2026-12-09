@@ -23,7 +23,7 @@ sys.path.insert(0, str(HERE.parent))
 from app import config, db, llm_client, pipeline  # noqa: E402
 from evaluation import harness  # noqa: E402
 
-SAMPLE = json.loads((HERE.parent / "feed" / "data.json").read_text())
+SAMPLE = json.loads((HERE.parent / "feed" / "data.json").read_text(encoding="utf-8"))
 
 
 def fresh_db() -> None:
@@ -107,8 +107,8 @@ def main() -> int:
     if args.rules:
         config.EXTRACTOR = "rules"
     mode = pipeline.extraction_mode()
-    articles = json.loads((HERE / "article_cases.json").read_text())
-    chats = json.loads((HERE / "chat_cases.json").read_text())
+    articles = json.loads((HERE / "article_cases.json").read_text(encoding="utf-8"))
+    chats = json.loads((HERE / "chat_cases.json").read_text(encoding="utf-8"))
 
     a_results = [(c, run_article_case(c)) for c in articles]
     latencies: list = []
@@ -130,8 +130,8 @@ def main() -> int:
              "| Chat cases (%d messages) | %d | %d | %d | %d |" % (sum(len(c["turns"]) for c in chats), len(c_results), c_pass,
                                                                   len(c_results) - c_pass - c_skip, c_skip), ""]
     if latencies:
-        lines += ["Chat latency over %d messages (rules mode, in-process): median %.1f ms, p95 %.1f ms, max %.1f ms." %
-                  (len(latencies), statistics.median(latencies), sorted(latencies)[int(len(latencies) * 0.95) - 1], max(latencies)), ""]
+        lines += ["Chat latency over %d messages (%s mode, in-process): median %.1f ms, p95 %.1f ms, max %.1f ms." %
+                  (len(latencies), mode, statistics.median(latencies), sorted(latencies)[int(len(latencies) * 0.95) - 1], max(latencies)), ""]
     lines += ["## Article cases", "", "| ID | Case | Result |", "|---|---|---|"]
     for c, f in a_results:
         lines.append("| %s | %s | %s |" % (c["id"], c["name"], "PASS" if not f else "**FAIL**"))
@@ -146,10 +146,10 @@ def main() -> int:
         lines.append("### %s: %s" % (c["id"], c["name"]))
         lines += ["- " + x for x in f] + [""]
     out = HERE / "RESULTS.md"
-    out.write_text("\n".join(lines) + "\n")
+    out.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     print("\n".join(lines[:12]))
     print("... full report: %s" % out)
-    return 0
+    return 1 if failing else 0
 
 
 if __name__ == "__main__":

@@ -32,7 +32,7 @@ def load(companies: list, articles: list) -> list:
 
 
 def load_sample() -> list:
-    data = json.loads((ROOT / "feed" / "data.json").read_text())
+    data = json.loads((ROOT / "feed" / "data.json").read_text(encoding="utf-8"))
     return load(data["companies"], data["articles"])
 
 

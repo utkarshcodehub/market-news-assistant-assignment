@@ -1,89 +1,50 @@
-# NOTES
+# Notes
 
-Everything below describes what is in this repository. Numbers marked *measured* were measured on the sample feed;
-numbers marked *estimated* were not (they need a model key and I did not run one against a live model API; see "Honest gaps").
+Verification uses the official feed, additional test cases, and local mocks of Gemini and OpenAI.
 
-## 1. Three decisions, and what I rejected
+## Three decisions
 
-### Decision 1: events are *recomputed* from stored articles, never patched in place
-Articles are stored (highest version wins). Per-article facts are cached. Events and sentiment are rebuilt by one pure function
-(`app/events.py`) that reads the currently valid articles oldest-first.
-Withdrawal, deletion, re-ingest, newer versions and out-of-order arrival all become "run it again", so they cannot drift out of sync.
-- *Rejected: updating events as each article arrives.* A withdrawal or a version change would need undo logic for every merge.
-- *Rejected: "group by company + event type" as the merge rule.* Two different results announcements (n001, n022) would merge.
-  Type and company are only used to find the *target* of a correction or denial. A plain article joins an event only if it is the same story
-  (same type and same figure within 30 days, or no figure and within 3 days, or very similar wording within 14 days).
-- *Rejected: deduplicating by text hash only.* It catches "(Syndicated)" copies but not a re-written copy of the same recall.
+### Rebuild events from the evidence
 
-### Decision 2: two extraction modes behind one interface, with the model fenced in
-Rules mode is complete on its own (no key, no network, deterministic, ~1 ms per article). Model mode (Gemini or OpenAI) produces the
-same finding shape, and every answer is checked before it is trusted: fixed enums, real tickers only, the company must actually be named
-in the article, the quote must be an exact substring of one paragraph (repaired from the real text or rejected), and injected sentences are
-removed *before* the model sees the article. Any failure falls back to rules for that article, flagged `degraded` so the next run retries the model.
-- *Rejected: model only.* The service must start and answer without a key.
-- *Rejected: rules only.* Rules hit a ceiling on Hinglish, rival-company sentences, multi-event articles and unusual phrasing (see `evaluation/RESULTS.md`).
-- *Rejected: trusting model output.* A model can be talked into tagging a company the article never mentions; grounding catches that (`tests/test_llm.py`).
-- *Rejected: letting the model write chat replies.* Replies are templates filled from stored data, so they cannot invent facts.
+SQLite keeps the highest version of each article and caches extracted facts. Rebuild timelines and sentiment from the current articles so withdrawals, updates, and deletion all use the same logic. A correction replaces the event value while retaining the previous figure as evidence that can match late copies.
 
-### Decision 3: chat is a deterministic state machine; the model only classifies messages the rules cannot
-Order of checks: safety (advice / unsafe) → pending delete → pending clarification → intent. Deletion needs a strict "yes" (every word of the reply
-must be a confirmation word), anything else clears the pending deletion and is treated as a new message, and the model is not allowed to choose `delete`
-(`test_model_can_never_trigger_a_delete_through_chat`). Session state (last company, pending delete, pending clarification) is stored in SQLite per `session_id`.
-- *Rejected: an LLM agent with tools.* It would make deletion depend on model judgement.
-- *Rejected: loose yes-matching* ("starts with do/go/ok"). My own first version treated "delete everything" as a confirmation word (a bug found while stress-testing
-  chat), and with a deletion pending it would have accepted "do you know about Kovrin" as a yes. Strictness is the fix.
+**Rejected alternatives.** Patching each stored event in place requires undo logic for every withdrawal. Grouping by company, event type, and figure can merge two independent recalls with the same count. A text hash alone misses syndicated stories with different wording.
 
-Smaller choices: quotes only ever come from a single text node (guaranteed substring however the grader cleans HTML); company mentions are attributed
-sentence by sentence (n015); a company named after "rival/beating/versus" is not the sentence's subject; a deleted company stays deleted across re-ingest until `/reset`;
-event date is the date as written in `published_at` (no UTC conversion); `value` is `null` for percentage-only figures.
+### Make model use optional
 
-## 2. When a model is used, and when it is not
+Rules mode extracts facts and answers chat without calling a model. If configured, a model can extract facts from an article or classify a chat message that the rules could not classify. Its output is checked against the allowed values, known companies, and article evidence. Invalid or unavailable model responses fall back to rules. Feed handling, event matching, and answer rendering stay deterministic.
 
-| Step | Rules | Model (only if a key is set) |
+**Rejected alternatives.** Model-only extraction makes the required keyless startup unusable. Passing through an unvalidated model answer can attach made-up figures, tickers, or quotations. Template replies show precisely which stored evidence was used.
+
+### Confirm destructive chat requests in code
+
+Resolve one company before asking for confirmation. The confirmation must be an explicit affirmative such as “yes” or “haan” in the same session. Another request clears the pending action. Shared evidence remains available to other companies.
+
+**Rejected alternatives.** A model with database actions would put deletion under model control. Loose matching would allow replies such as “go ahead” to confirm an action when the service asked for an explicit yes.
+
+## An AI-assisted mistake caught in testing
+
+An AI-assisted draft attached a correction to the newest event of the same type. An in-memory replay showed that this could change a different recall. A late syndicated copy of the old figure could then create an extra event. The regression in `tests/test_events.py` checks both behaviors alongside a distinct recall with the same count.
+
+## What breaks at 100,000 articles
+
+| Area | Bottleneck | Next change |
 |---|---|---|
-| Feed reading, validation, versions, dedupe, correction/denial logic, deletion | always | never |
-| Company tagging, event type, value, stance, sentiment, quote | default | optional replacement, validated, per-article fallback to rules |
-| Injection removal | always, before any model sees text | n/a |
-| Chat safety checks (advice, unsafe, mass delete) | always, first | never |
-| Chat intent and company | rules, typo-tolerant, Hinglish | only for messages rules cannot classify; output limited to 5 intents and known tickers |
-| Chat reply text, delete decision | templates / state machine | never |
+| Feed | Six records per page would exceed the 10,000-page safety cap. At four requests per two seconds, a full scan would take at least 2.3 hours before retries. | Store a resumable cursor or ingest changes when the feed supports it. |
+| Rebuild | Each ingest loads all current facts and rebuilds derived tables. Story matching can be quadratic for a busy company and event type. | Rebuild only affected companies and index recent events by date and figure. |
+| Company matching | Each sentence is checked against the company index. Fuzzy chat matching also grows with the alias list. | Use multi-pattern and trigram indexes. |
+| Writes and sessions | SQLite allows one writer at a time, and session rows have no expiry. | Expire inactive sessions and evaluate a concurrent database if write throughput requires it. |
+| Model traffic | Ingest time and token use rise with each uncached article and company catalog size. | Route ambiguous cases to the model and send a shortlist of candidate companies. |
 
-## 3. One case where an AI tool was wrong
-Two mistakes from an AI-assisted draft were caught during review and testing:
-1. **A test that could never fail.** The first "ingesting twice changes nothing" test compared the database with *itself*
-   (`articles() == {... for k, v in articles().items()}`), so it passed even if re-ingest corrupted data. I only noticed on review.
-   It was replaced by a before/after snapshot comparison, and I later mutation-tested the new suites (break the code on purpose, confirm a test fails).
-2. **A currency regex that read "covers" as "Rs".** The pattern `rs\.?` had no word boundary, so "recall covers 21,000 units" was parsed as a money
-   amount and the recall value was dropped. It was found by running the extractor over the sample articles (n008), then fixed and covered by a test.
+## Cost and response time per message
 
-## 4. What breaks at 1 lakh (100,000) articles
+Keyless chat costs zero in model fees. A Windows localhost HTTP run of 30 keyless timeline messages measured 22.5 ms median and 36.4 ms p95. The official checker passed in 46.4 seconds, including ingest and the supplied feed's simulated faults. `evaluation/RESULTS.md` records separate in-process timings for a mix of intents.
 
-| Area | Problem at 100k | Fix |
-|---|---|---|
-| Fetching | 6 records/page, 4 requests per 2 s => ~16,700 pages => **at least ~2.3 hours** per full crawl, single stream | resume from a stored cursor / "since" filter; ingest only new pages |
-| Rebuild | `pipeline.run` reloads every valid article's facts and rebuilds all events on every ingest (O(N)) | mark affected tickers dirty and rebuild only those |
-| Dedupe | scans a company's events linearly per article (quadratic for busy companies) | index events by (type, value); MinHash for near-duplicate text |
-| Company matching | one regex per name per sentence (O(companies x sentences)) | single-pass Aho-Corasick over all names |
-| Chat fuzzy match | difflib over a token table per message | trigram index |
-| Model cost | ~59M input + ~15M output tokens for one full pass (*estimated*, ~590 in / ~150 out per article) and ~10 h wall time at 4 workers x ~1.5 s | cache (already keyed by content), batch API, rules triage so only hard articles go to the model |
-| Storage | SQLite has one writer; WAL helps readers only | Postgres; partition `articles` by date |
-| Sessions | table grows without limit | TTL cleanup |
+With model chat enabled, a fallback classification call is estimated at around 300 input and 30 output tokens. Multiply each token count by the configured provider's rate per token. This estimate was neither billed nor timed against a live provider. `GET /health` exposes usage counters when a model is enabled.
 
-## 5. Cost and response time per message
+## Verification gaps
 
-Chat (*measured*, 50 messages, sample data, rules mode): median 3.2 ms, p95 4.1 ms over HTTP (1.3 ms median in-process). Cost: none.
-No model call is made unless the rules cannot classify the message and a key exists. Such a call is ~300 tokens in / ~30 out (*estimated*), plus network latency I did not measure.
-
-Ingest (*measured*): the sample feed takes ~11 s end to end, almost all of it the feed's own faults (4 retries, 2 rate limits, one 8 s page).
-Rules extraction of 21 articles took 16 ms. In model mode the same 21 articles are ~12k tokens in, ~3k out (*estimated*); multiply by your provider's current price
-(I did not hard-code prices; `GET /health` reports real token counters once a key is used).
-
-## 6. Honest gaps
-- **The model path has not been run against a live Gemini/OpenAI API.** It is tested against a local mock of both HTTP APIs (bad JSON, bad enums, invented tickers,
-  altered quotes, 429/500, slow answers, injection attempts). Please run `python evaluation/run_eval.py` once with a real key and read the model-mode results.
-  Model names are configurable (`GEMINI_MODEL`, `OPENAI_MODEL`) because names change.
-- **Docker was not built here** (no Docker available). The compose file parses and the exact install/start steps were run in a clean virtual environment.
-- One event per company per article (the Hinglish two-event article A16 fails). Rules mode cannot catch paraphrased injections with no trigger words (A21).
-  A rival named in a *separate* sentence still gets that sentence's content. Hindi-script coverage is a handful of words.
-- Percentage-only results have `value: null`; the table fallback takes the *last* row's figure, which is a guess for multi-quarter tables.
-- The optional real-news-API bonus was not attempted.
+- Gemini and OpenAI were verified against local HTTP mocks. One live-model case is skipped in the keyless evaluation.
+- The Compose YAML was parsed. Docker was unavailable here, so startup and the official checker were verified with `python run.py`.
+- The GDELT route passed fixture tests. The live application check returned 502 after the upstream connection failed. The planning probe also encountered a provider rate limit.
+- English and Hinglish patterns cover the checked cases. Unfamiliar phrasing, multiple events in one sentence, and low-overlap rewrites can still be missed. Percentage-only results have a null value, and the rules take the last matching row when a table includes several periods.

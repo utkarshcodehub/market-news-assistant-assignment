@@ -5,6 +5,5 @@ __pycache__
 .env
 .venv
 tests
-feed
 samples
 docs
