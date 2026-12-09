@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 import random
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -38,10 +40,17 @@ def normalise_feed_url(feed_url: Any) -> str:
 
 
 def _retry_after_seconds(response: requests.Response) -> float:
+    header = response.headers.get("Retry-After", "1")
     try:
-        value = float(response.headers.get("Retry-After", "1"))
+        value = float(header)
     except ValueError:
-        value = 1.0
+        try:
+            retry_at = parsedate_to_datetime(header)
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            value = (retry_at - datetime.now(timezone.utc)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            value = 1.0
     return max(0.0, min(value, config.RETRY_AFTER_CAP))
 
 
@@ -56,7 +65,8 @@ class FeedClient:
         self.stats = {"requests": 0, "retries": 0, "rate_limited": 0}
 
     # ---- one request, with retries -------------------------------------------------
-    def _get_json(self, path: str, params: Optional[Dict[str, str]] = None) -> Any:
+    def _get_json(self, path: str, valid: Callable[[Any], bool],
+                  params: Optional[Dict[str, str]] = None) -> dict:
         url = self.base_url + path
         last_problem = "unknown"
         for attempt in range(1, config.MAX_ATTEMPTS + 1):
@@ -77,10 +87,15 @@ class FeedClient:
                     raise FeedError("feed returned HTTP %d for %s" % (response.status_code, path))
                 else:
                     try:
-                        return response.json()
+                        data = response.json()
                     except ValueError:  # truncated or invalid JSON
                         last_problem = "invalid JSON body"
-            except (requests.Timeout, requests.ConnectionError) as exc:
+                    else:
+                        if valid(data):
+                            return data
+                        last_problem = "invalid response structure"
+            except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError,
+                    requests.exceptions.ContentDecodingError) as exc:
                 last_problem = type(exc).__name__
             if attempt == config.MAX_ATTEMPTS:
                 break
@@ -94,26 +109,27 @@ class FeedClient:
 
     # ---- the two things we read ------------------------------------------------------
     def companies(self) -> List[dict]:
-        data = self._get_json("/v1/companies")
-        rows = data.get("companies") if isinstance(data, dict) else None
-        if not isinstance(rows, list):
-            raise FeedError("companies response has no 'companies' list")
-        return [row for row in rows if isinstance(row, dict)]
+        data = self._get_json("/v1/companies", lambda data: isinstance(data, dict)
+                              and isinstance(data.get("companies"), list))
+        return [row for row in data["companies"] if isinstance(row, dict)]
+
+    @staticmethod
+    def _valid_page(data: Any) -> bool:
+        return (isinstance(data, dict) and isinstance(data.get("articles"), list)
+                and "next_cursor" in data
+                and (data["next_cursor"] is None or isinstance(data["next_cursor"], str)))
 
     def pages(self) -> Iterator[Tuple[Optional[str], List[Any]]]:
         """Yield (cursor, records) for every page, following next_cursor until it is null."""
         cursor: Optional[str] = None
         seen_cursors = set()
         for _ in range(config.MAX_PAGES):
-            data = self._get_json("/v1/news", {"cursor": cursor} if cursor is not None else None)
-            records = data.get("articles") if isinstance(data, dict) else None
-            if not isinstance(records, list):
-                raise FeedError("news page has no 'articles' list")
-            yield cursor, records
-            following = data.get("next_cursor")
+            params = {"cursor": cursor} if cursor is not None else None
+            data = self._get_json("/v1/news", self._valid_page, params)
+            yield cursor, data["articles"]
+            following = data["next_cursor"]
             if following is None:
                 return
-            following = str(following)
             if following in seen_cursors or following == cursor:
                 raise FeedError("feed returned a repeating cursor %r" % following)
             seen_cursors.add(following)

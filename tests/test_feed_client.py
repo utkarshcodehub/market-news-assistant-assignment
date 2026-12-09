@@ -82,6 +82,17 @@ def test_gives_up_after_max_attempts():
         c.companies()
 
 
+def test_interrupted_body_and_missing_cursor_retry_the_same_page():
+    c, _ = client([
+        Resp(payload={"articles": [1], "next_cursor": "p2"}),
+        requests.exceptions.ChunkedEncodingError("interrupted"),
+        Resp(payload={"articles": [2]}),
+        Resp(payload={"articles": [2], "next_cursor": None}),
+    ])
+    assert list(c.pages()) == [(None, [1]), ("p2", [2])]
+    assert [call["params"] for call in c._session.calls] == [None, {"cursor": "p2"}, {"cursor": "p2"}, {"cursor": "p2"}]
+
+
 def test_bad_key_is_not_retried():
     c, sleeps = client([Resp(401)])
     with pytest.raises(FeedError):

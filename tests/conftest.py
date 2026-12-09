@@ -32,7 +32,7 @@ def start_feed(tmp_path):
 
     def _start(data: dict = None) -> str:
         port = _free_port()
-        cmd = [sys.executable, str(ROOT / "feed" / "server.py"), "--port", str(port)]
+        cmd = [sys.executable, "-X", "utf8", str(ROOT / "feed" / "server.py"), "--port", str(port)]
         if data is not None:
             data_file = tmp_path / ("data_%d.json" % port)
             data_file.write_text(json.dumps(data))
@@ -62,7 +62,7 @@ def sample_snapshot(tmp_path_factory):
     old = config.DB_PATH
     config.DB_PATH = snapshot
     port = _free_port()
-    proc = subprocess.Popen([sys.executable, str(ROOT / "feed" / "server.py"), "--port", str(port)],
+    proc = subprocess.Popen([sys.executable, "-X", "utf8", str(ROOT / "feed" / "server.py"), "--port", str(port)],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         url = "http://127.0.0.1:%d" % port
