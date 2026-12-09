@@ -45,6 +45,6 @@ With model chat enabled, a fallback classification call is estimated at around 3
 ## Verification gaps
 
 - Gemini and OpenAI were verified against local HTTP mocks. One live-model case is skipped in the keyless evaluation.
-- The Compose YAML was parsed. Docker was unavailable here, so startup and the official checker were verified with `python run.py`.
-- The GDELT route passed fixture tests. The live application check returned 502 after the upstream connection failed. The planning probe also encountered a provider rate limit.
+- The official checker passed with `python run.py` in a fresh Windows Python environment and with Docker Compose. The Docker run also verified repeat ingestion, chat context, and confirmation before deletion.
+- The GDELT route passed fixture tests. Live checks on the native and Docker setups returned 502 when the upstream response was unavailable.
 - English and Hinglish patterns cover the checked cases. Unfamiliar phrasing, multiple events in one sentence, and low-overlap rewrites can still be missed. Percentage-only results have a null value, and the rules take the last matching row when a table includes several periods.
