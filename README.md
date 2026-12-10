@@ -83,44 +83,42 @@ leave the assignment feed data untouched. The endpoint returns 429 with `Retry-A
 ## Architecture
 
 ```mermaid
-flowchart TD
-    subgraph ingest["Ingest news · POST /ingest"]
-        feed["Supplied feed · port 9000"] --> fetch["Fetch companies and article pages<br/>Retry temporary failures"]
-        fetch --> validate["Validate articles<br/>Collect rejected IDs"]
-        validate --> articles[("SQLite · companies and articles<br/>Keep the highest article version")]
-        articles --> extract["Extract company, event, sentiment, and quote<br/>Rules mode or optional model with rules fallback"]
-        extract --> facts[("SQLite · cached article facts")]
-        facts --> rebuild["Rebuild timelines and sentiment<br/>Merge reports, apply corrections, exclude withdrawals"]
-        rebuild --> results[("SQLite · events and sentiment")]
+%%{init: {"flowchart": {"nodeSpacing": 24, "rankSpacing": 28, "padding": 10, "wrappingWidth": 230}}}%%
+flowchart TB
+    subgraph write["Ingest · POST /ingest"]
+        direction LR
+        feed(["feed/server.py · port 9000<br/>Companies and news pages"])
+        intake["app/ingest.py<br/>Fetch, retry, validate"]
+        analysis["app/pipeline.py + events.py<br/>Extract facts and quotes<br/>Merge, correct, withdraw"]
+        feed --> intake --> analysis
     end
 
-    subgraph serve["Answer requests · FastAPI on port 8000"]
-        endpoints["GET timeline and sentiment"] -->|"Read by ticker"| results
-        chat["POST /chat"] --> route["Resolve intent and company<br/>Clarify ambiguity or confirm deletion"]
-        route <-->|"Remember context and pending actions"| sessions[("SQLite · chat sessions")]
-        route -->|"Read supporting evidence"| results
+    db[("SQLite · app/db.py<br/>Articles, facts, results, sessions")]
+
+    subgraph read["Serve requests · port 8000"]
+        direction LR
+        client(["Client or grader"])
+        api["app/main.py · FastAPI<br/>GET timeline and sentiment"]
+        chat["app/chat.py<br/>Intent, context, delete confirmation"]
+        client --> api -->|"POST /chat"| chat
     end
+
+    write -->|"Latest articles + results"| db
+    db <-->|"Read results · save sessions"| read
+
+    style write fill:#f2f5f9,stroke:#a7b4ca,color:#263c58
+    style read fill:#f2f5f9,stroke:#a7b4ca,color:#263c58
+    classDef process fill:#e4efff,stroke:#7197cc,color:#173451
+    classDef storage fill:#dcf6e8,stroke:#5b9d78,color:#173c2a
+    classDef terminal fill:#f8fafc,stroke:#96a7bd,color:#263c58
+    class intake,analysis,api,chat process
+    class db storage
+    class feed,client terminal
 ```
 
-**Ingest** extracts article facts and reuses them when the article content, company directory, and extraction settings match.
-**Chat** reads the same results as the direct endpoints and formats replies with supporting article IDs. A confirmed
-deletion rebuilds the result tables while preserving evidence shared with other companies. The bonus GDELT
-lookup runs independently of the assignment feed.
-
-| File | Job |
-|---|---|
-| `app/feed_client.py`, `ingest.py`, `validation.py`, `db.py` | read the feed reliably, validate, store |
-| `app/textutil.py` | HTML → text nodes, tables, sentences (quotes come from one node) |
-| `app/lexicon.py` | every word list in one place (English, Hinglish, a few Devanagari words) |
-| `app/companies.py` | company names → mentions; typo-tolerant matching for chat |
-| `app/rules_extractor.py`, `llm_extractor.py`, `llm_client.py` | the two extraction modes |
-| `app/events.py`, `pipeline.py` | findings → timeline; orchestration, caching, deletion |
-| `app/chat.py` | intent routing, session memory, delete confirmation |
-| `app/real_news.py` | optional GDELT lookup and response validation |
-| `evaluation/` | cases, runner, generated `RESULTS.md` |
-
-Untrusted input: article text and chat messages are never executed or obeyed. Instruction-like sentences are removed before extraction,
-model output is validated against the real company list and article text, SQL is always parameterised, and `feed_url` must be http(s).
+Ingest keeps the latest version of each article and filters instruction-like text before extraction. An optional
+model can extract facts and falls back to rules if its output fails validation. Chat uses the same results as the
+GET routes, cites supporting articles, and rebuilds results after confirmed deletion.
 
 ## Tests and evaluation
 ```bash
